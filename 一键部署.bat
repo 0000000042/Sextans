@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 title Sextans - one-click install
 echo ==================================================
 echo    Sextans  one-click install / update
