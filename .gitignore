@@ -1,0 +1,24 @@
+# 构建产物
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+# 模型与运行环境（太大，放在 GitHub Release 里，一键部署会自动下载）
+*.onnx
+*.bin
+*.pt
+runtime/
+runtime.zip
+deps/
+模型/
+models/
+# 运行时生成
+输出/
+输入/
+HUD输出/
+鉴别输出/
+工作站输出/
+*错误日志.txt
+运行日志.txt
+工作站设置.json
