@@ -5,6 +5,7 @@ AI 视觉工作站 · DFY VISION STATION
 主要用途：实时预览识别框的效果——大小、尺寸、颜色、透明度、字体、位置——再导出原图分辨率的成品。
 """
 import os, sys, json, queue, threading, traceback, math
+from copy import deepcopy
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog
@@ -14,9 +15,9 @@ import engines, render, xpui
 from xpui import px, XPButton, XPSlider, XPCheck, XPSeg, ColorPick, XPEntry, XPProgress, TaskPane, Tooltip
 
 APP_NAME = "AI 视觉工作站"
-VERSION = "1.0"
+VERSION = "1.0 · CPU"
 SETTINGS = engines.HOME_DIR / "工作站设置.json"
-WORK_MAX = 2400          # 预览工作图的长边上限（越大越清晰，越慢）
+WORK_MAX = 1600          # 预览限制只影响显示；识别和导出使用原图
 
 
 class App:
@@ -32,10 +33,12 @@ class App:
             except Exception: pass
         self._set_icon()
         self.q = queue.Queue(); self.busy = 0
+        self.pending_jobs = {}
+        self.clip_requested_for = None
         self.eng = engines.Engines()
         self.cmap, self.cmap_path = engines.load_labels()
         self.style = dict(render.DEFAULT_STYLE)
-        self.opts = {"auto_yolo": True, "auto_clip": True, "orig_mode": "fast", "orig_regions": "both", "orig_size": 256,
+        self.opts = {"auto_yolo": True, "auto_clip": False, "orig_mode": "fast", "orig_regions": "both", "orig_size": 256,
                      "out_dir": "", "b_yolo": True, "b_clip": True, "b_orig": False, "scan": True, "manual_label": "手动框"}
         self._load_settings()
         self.path = None; self.full = None; self.work = None; self.k = 1.0
@@ -87,22 +90,31 @@ class App:
         except queue.Empty: pass
         self.root.after(40, self._pump)
 
-    def job(self, label, fn, done=None):
-        """后台线程跑模型；结果回到主线程。"""
-        self.busy += 1; self.prog.start(); self.status(label + " …"); self.led_busy(True)
+    def job(self, label, fn, done=None, preview=False):
+        """One worker for preview, batch and export. Keep the latest queued preview of each type."""
+        key = label if preview else object()
+        self.pending_jobs[key] = (label, fn, done)
+        if not self.busy:
+            self._next_job()
+
+    def _next_job(self):
+        if not self.pending_jobs:
+            self.busy = 0
+            self.prog.stop()
+            self.led_busy(False)
+            return
+        label, fn, done = self.pending_jobs.pop(next(iter(self.pending_jobs)))
+        self.busy = 1; self.prog.start(); self.status(label + " …"); self.led_busy(True)
         def log(m): self.q.put(lambda: self.status(m))
         def work():
             try:
                 r = fn(log); self.q.put(lambda: done and done(r))
             except Exception as e:
-                tb = traceback.format_exc(); self.q.put(lambda: (self.status(f"出错：{e}"), messagebox.showerror(APP_NAME, f"{e}\n\n{tb[-1200:]}")))
+                detail = f"{e}\n\n{traceback.format_exc()[-1200:]}"
+                self.q.put(lambda text=detail: (self.status("操作失败"), messagebox.showerror(APP_NAME, text)))
             finally:
-                self.q.put(self._job_end)
+                self.q.put(self._next_job)
         threading.Thread(target=work, daemon=True).start()
-
-    def _job_end(self):
-        self.busy -= 1
-        if self.busy <= 0: self.busy = 0; self.prog.stop(); self.led_busy(False)
 
     # ------------------------------------------------------------------ 菜单 / 标题 / 工具栏 / 状态栏
     def _menu(self):
@@ -121,6 +133,7 @@ class App:
         r = tk.Menu(m, tearoff=0)
         r.add_command(label="识别框（YOLO11）", command=self.run_yolo)
         r.add_command(label="AI 图像鉴别（CLIP）", command=self.run_clip)
+        r.add_command(label="原生 32×32 鉴别（CIFAKE）", command=self.run_thumbnail)
         r.add_command(label="原生性分析（小波，较慢）", command=self.run_orig)
         r.add_separator(); r.add_command(label="全部运行", command=self.run_all)
         v = tk.Menu(m, tearoff=0)
@@ -299,6 +312,7 @@ class App:
         g = P.add_group("识别设置", "◇")
         self._sl(g, "conf", "最低置信度（拖动即时预览）", 0.05, 0.95, 0.01, "{:.2f}")
         self._ck(g, "show_person", "也画出 person 框（默认只画物体＝空镜头模式）")
+        self._ck(g, "pedestrian_profile", "行人精度优先（person 阈值至少 0.81）")
         self._ck(g, "show_hud", "左上 HUD 条")
         self._lbl(g, "场景名（HUD 左上）")
         e = XPEntry(g, self.style["scene"], command=lambda v: self.set_style("scene", v)); e.pack(fill="x"); self._ctl("scene", e)
@@ -330,7 +344,9 @@ class App:
         self._sl(g, "tile_alpha", "分块框不透明度", 0, 100, 1, unit=" %")
         self._col(g, "col_ai", "AI 生成"); self._col(g, "col_doubt", "存疑"); self._col(g, "col_real", "实拍")
         self._lbl(g, "LLR > 0 判为 AI；-1.30 ~ 0 存疑；< -1.30 判为实拍。参考数值，不是鉴定结论。", True)
+        self._ck(g, "grip_balanced", "整图 GRIP 均衡（LLR > −1.1 判为 AI）")
         XPButton(g, "◎  运行 AI 鉴别", self.run_clip, kind="green").pack(anchor="w", pady=(px(4), 0))
+        XPButton(g, "原生 32×32 鉴别（CIFAKE）", self.run_thumbnail).pack(anchor="w", pady=(px(4), 0))
 
         g = P.add_group("原生性分析（小波复杂度）", "≋", collapsed=True)
         self.s_om = XPSeg(g, [("fast", "快速（亮度）"), ("exact", "精确（RGB）")], self.opts["orig_mode"], lambda v: self.opts.__setitem__("orig_mode", v), "模式"); self.s_om.pack(anchor="w")
@@ -362,13 +378,16 @@ class App:
             v = int(v)
             if self.style.get("grid") != v:
                 self.style[key] = v
-                if self.full is not None and self.data.get("clip") is not None and self.eng.clip is not None: self.run_clip()
+                if self.full is not None and self.clip_requested_for is self.full: self.run_clip()
             return
         self.style[key] = v; self.schedule_render()
+        if key == "pedestrian_profile" and v:
+            self.style["show_person"] = True
+            self.ctrls["show_person"].set(True)
 
     def apply_preset(self, name):
         st = dict(render.DEFAULT_STYLE)
-        for k in ("scene", "title", "conf", "show_person", "grid"): st[k] = self.style[k]   # 内容类设置不随预设改变
+        for k in ("scene", "title", "conf", "show_person", "grid", "pedestrian_profile", "grip_balanced"): st[k] = self.style[k]
         st.update(render.PRESETS.get(name, {}))
         self._apply_style(st); self.status(f"已应用预设：{name}")
 
@@ -378,7 +397,7 @@ class App:
         for k, w in self.ctrls.items():
             if k in self.style: w.set(self.style[k])
         self.schedule_render()
-        if grid_changed and self.data.get("clip") and self.eng.clip: self.run_clip()
+        if grid_changed and self.full is not None and self.clip_requested_for is self.full: self.run_clip()
 
     def save_preset(self):
         p = filedialog.asksaveasfilename(title="保存样式预设", defaultextension=".json", initialdir=str(engines.HOME_DIR),
@@ -400,9 +419,13 @@ class App:
         if not p: return
         try: im = engines.open_image(p)
         except Exception as e: messagebox.showerror(APP_NAME, f"打不开这张图：{e}"); return
+        for key in list(self.pending_jobs):
+            if isinstance(key, str):
+                del self.pending_jobs[key]
         self.path = Path(p); self.full = im
+        self.clip_requested_for = None
         W, H = im.size; self.k = min(1.0, WORK_MAX / max(W, H))
-        self.work = im if self.k == 1.0 else im.resize((round(W * self.k), round(H * self.k)), Image.LANCZOS)
+        self.work = im if self.k == 1.0 else im.resize((max(1, round(W * self.k)), max(1, round(H * self.k))), Image.LANCZOS)
         self.data = {"dets": []}; self.sel = None; self._man_n = 0; self.zoom = None; self.center = None
         self.sb_img.configure(text=f"{W} × {H} px")
         self.root.title(f"{self.path.name} — {APP_NAME}")
@@ -435,38 +458,51 @@ class App:
         if not self._need_img(): return
         im, p = self.full, self.path
         def done(r):
-            if p != self.path: return
+            if im is not self.full: return
             dets, pmax = r
             man = [d for d in self.data["dets"] if d.get("manual")]
             base = max([d["id"] for d in dets], default=-1) + 1
             for i, d in enumerate(man): d["id"] = base + i
             self.data["dets"] = dets + man; self.data["pmax"] = pmax; self.data.pop("orig", None)
+            self.data["model"] = self.eng.yolo.model_name
             self.refresh_list(); self.schedule_render(0); self.draw_lcd()
             n = len(render.visible_dets(self.data, self.style))
             self.status(f"识别完成：{len(dets)} 个候选框（≥0.05），当前阈值下显示 {n} 个；person 最高 {pmax:.3f}")
-        self.job("YOLO11 识别中", lambda log: self.eng.detect(im, self.cmap, log), done)
+        self.job("YOLO11 识别中", lambda log: self.eng.detect(im, self.cmap, log), done, preview=True)
 
     def run_clip(self):
         if not self._need_img(): return
         im, p, g = self.full, self.path, self.style["grid"]
+        self.clip_requested_for = im
         def done(r):
-            if p != self.path: return
+            if im is not self.full or g != self.style["grid"]: return
             self.data["clip"] = r; self.schedule_render(0); self.draw_lcd()
-            v = r["llr"]; self.status(f"AI 鉴别：LLR {v:+.2f}  P(AI) {render.p_ai(v)*100:.0f}%  {render.verdict(v)[0]}")
-        self.job("CLIP 鉴别中", lambda log: self.eng.classify(im, g, log), done)
+            v = r["llr"]; self.status(f"AI 鉴别：{render.whole_score_text(v, self.style)}  {render.whole_verdict(v, self.style)[0]}")
+        self.job("CLIP 鉴别中", lambda log: self.eng.classify(im, g, log), done, preview=True)
+
+    def run_thumbnail(self):
+        if not self._need_img(): return
+        try:
+            result = engines.classify_thumbnail(self.full)
+        except ValueError as exc:
+            messagebox.showinfo(APP_NAME, str(exc))
+            return
+        self.data["cifake32"] = result
+        self.status(f"CIFAKE-32 · {result['verdict']} · 模型分数 {result['logit']:+.2f}（随 JSON 导出）")
+        self.draw_lcd()
 
     def run_orig(self):
         if not self._need_img(): return
         if self.data.get("pmax") is None and self.opts["orig_regions"] != "grid":
             messagebox.showinfo(APP_NAME, "原生性分析需要先有识别框（以 person 框为参照）。先点“识别框”，或把区域改成“只用网格”。"); return
         o = {"mode": self.opts["orig_mode"], "regions": self.opts["orig_regions"], "size": int(self.opts["orig_size"]), "grid": 3}
-        dets = [d for d in self.data["dets"] if not d.get("manual") and d["conf"] >= self.style["conf"]]
+        dets = [d for d in self.data["dets"] if not d.get("manual") and render.passes_conf(d, self.style)]
         im, p = self.full, self.path
         def done(r):
-            if p != self.path: return
+            if im is not self.full: return
             self.data["orig"] = r; self.schedule_render(0)
             self.status("原生性分析完成" + (f"：参照 C = {r[1]:.3f}" if r[1] is not None else "（没有可用的 person 参照）"))
-        self.job("原生性分析中（较慢）", lambda log: self.eng.originality(im, dets, p, o, log), done)
+        self.job("原生性分析中（较慢）", lambda log: self.eng.originality(im, dets, p, o, log), done, preview=True)
 
     def run_all(self):
         if not self._need_img(): return
@@ -527,10 +563,11 @@ class App:
             import numpy as np
             a = np.zeros((h, w, 4), np.uint8)
             a[::3, :, 3] = 34; a[1::3, :, 3] = 10               # 扫描线
-            yy, xx = np.mgrid[0:h, 0:w]
-            r = np.sqrt(((xx - w / 2) / (w / 2)) ** 2 + ((yy - h / 2) / (h / 2)) ** 2)
-            vig = np.clip((r - 0.75) / 0.6, 0, 1) * 150                # 暗角
-            a[..., 3] = np.clip(a[..., 3].astype(int) + vig.astype(int), 0, 255)
+            xx = (np.arange(w, dtype=np.float32) - w / 2) / (w / 2)
+            yy = (np.arange(h, dtype=np.float32) - h / 2) / (h / 2)
+            radius = np.sqrt(yy[:, None] ** 2 + xx ** 2)
+            vig = (np.clip((radius - 0.75) / 0.6, 0, 1) * 150).astype(np.uint8)
+            a[..., 3] += vig
             self._scan_cache = {key: Image.fromarray(a, "RGBA")}
         return self._scan_cache[key]
 
@@ -605,20 +642,28 @@ class App:
         c.create_line(col, px(8), col, h - px(8), fill="#1F3A2C")
         # 2. CLIP 仪表
         x = col + px(12)
-        glow(x, px(13), "[ CLIP-DET · AI 鉴别 ]", sm, A)
+        thumbnail = self.data.get("cifake32")
+        if thumbnail and not self.data.get("clip"):
+            glow(x, px(13), "[ CIFAKE-32 · 缩略图 ]", sm, A)
+            glow(x, px(34), f"{thumbnail['verdict']}   {thumbnail['logit']:+.2f}", sm, G)
+        else:
+            glow(x, px(13), "[ CLIP-DET · AI 鉴别 ]", sm, A)
         gx0, gx1, gy = x, col * 2 - px(14), px(52)
         zones = [(-6, render.DOUBT, self.style["col_real"]), (render.DOUBT, 0, self.style["col_doubt"]), (0, 6, self.style["col_ai"])]
+        if self.style["grip_balanced"]:
+            zones = [(-6, render.GRIP_THRESHOLD, self.style["col_real"]), (render.GRIP_THRESHOLD, 6, self.style["col_ai"])]
         def gxv(v): return gx0 + (gx1 - gx0) * (max(-6, min(6, v)) + 6) / 12
-        for a, b, cc in zones: c.create_rectangle(gxv(a), gy - px(5), gxv(b), gy + px(5), fill=cc, outline="")
-        for v in range(-6, 7, 2):
-            c.create_line(gxv(v), gy + px(6), gxv(v), gy + px(10), fill="#4F8F6E"); c.create_text(gxv(v), gy + px(17), text=f"{v:+d}" if v else "0", font=("Consolas", 7), fill="#4F8F6E")
+        if not thumbnail or self.data.get("clip"):
+            for a, b, cc in zones: c.create_rectangle(gxv(a), gy - px(5), gxv(b), gy + px(5), fill=cc, outline="")
+            for v in range(-6, 7, 2):
+                c.create_line(gxv(v), gy + px(6), gxv(v), gy + px(10), fill="#4F8F6E"); c.create_text(gxv(v), gy + px(17), text=f"{v:+d}" if v else "0", font=("Consolas", 7), fill="#4F8F6E")
         clip = self.data.get("clip")
         if clip:
             v = clip["llr"]; nx = gxv(v)
             c.create_polygon(nx - px(6), gy - px(14), nx + px(6), gy - px(14), nx, gy - px(4), fill="#FFFFFF", outline="#000")
-            vt = render.verdict(v)[0]
-            glow(gx1, px(29), f"LLR {v:+.2f}   P(AI) {render.p_ai(v)*100:.0f}%   {vt}", ("Microsoft YaHei UI", 9, "bold"),
-                 {"AI": self.style["col_ai"], "?": self.style["col_doubt"], "REAL": self.style["col_real"]}[render.verdict(v)[1]], anchor="e")
+            vt, code = render.whole_verdict(v, self.style)
+            glow(gx1, px(29), f"{render.whole_score_text(v, self.style)}   {vt}", ("Microsoft YaHei UI", 9, "bold"),
+                 {"AI": self.style["col_ai"], "?": self.style["col_doubt"], "REAL": self.style["col_real"]}[code], anchor="e")
         c.create_line(col * 2, px(8), col * 2, h - px(8), fill="#1F3A2C")
         # 3. 选中框
         x = col * 2 + px(12)
@@ -642,7 +687,7 @@ class App:
 
     def _list_items(self):
         st = self.style
-        return [d for d in self.data.get("dets", []) if d.get("manual") or (d["conf"] >= st["conf"] and (d["name"] != "person" or st["show_person"]))]
+        return [d for d in self.data.get("dets", []) if d.get("manual") or (render.passes_conf(d, st) and (d["name"] != "person" or st["show_person"]))]
 
     def refresh_list(self, keep=False):
         items = self._list_items(); ids = [d["id"] for d in items]
@@ -792,7 +837,7 @@ class App:
 
     def export_current(self):
         if not self._need_img(): return
-        im, p, data, st, out = self.full, self.path, self.data, dict(self.style), self._out_dir()
+        im, p, data, st, out = self.full, self.path, deepcopy(self.data), dict(self.style), self._out_dir()
         self.job("导出原图分辨率效果图", lambda log: engines.export(im, p, data, st, out),
                  lambda r: self.status(f"已导出：{r}（同名 JSON 记录了所有框、数值和样式）"))
 
@@ -837,11 +882,11 @@ class App:
 
 
 HELP_TEXT = """【这是什么】
-把桌面上的「AI 识别框工具」和「AI 图像鉴别器」合成一个软件，两边的算法原样保留；
+把「AI 识别框工具」和「AI 图像鉴别器」合成一个 CPU 工作台。
 重点是：在导出之前，实时预览识别框的样子——大小、尺寸、颜色、透明度、字体、位置。
 
 【基本流程】
-1. 文件 → 打开图片（Ctrl+O）。默认会自动跑识别框（0.3 秒）和 AI 鉴别（第一次加载模型十几秒）。
+1. 文件 → 打开图片（Ctrl+O）。默认自动识别框；点击「AI 鉴别」按需加载 CLIP。
 2. 在右侧任务窗格里调样式，预览立刻变化。所有尺寸以“1600px 长边”为基准，导出原图时等比放大，所见即所得。
 3. Ctrl+S 导出：原图分辨率的效果图 + 同名 JSON（所有框、数值、样式）。或“批量”用同一套样式处理整个文件夹。
 
@@ -853,6 +898,7 @@ HELP_TEXT = """【这是什么】
 
 【几个关键设置】
 最低置信度：识别时一次性取到 0.05，拖滑块就能即时看到不同阈值下会出现哪些框（与按该阈值重新识别结果一致）。
+行人精度优先：在 Penn-Fudan 标注上拟合的 0.81 下限仅应用于 person。误报减少，漏检增加。
 框体尺寸：以框中心等比放大/缩小，只改画法，不改 JSON 里记录的模型原始坐标。
 整体不透明度：同时调所有元素；下面各项可以分别调。
 双击任一滑块：恢复默认值。
@@ -860,6 +906,7 @@ HELP_TEXT = """【这是什么】
 【怎么看 AI 鉴别】
 LLR > 0 判为 AI 生成；-1.30 ~ 0 存疑；< -1.30 判为实拍。P(AI) 是假设先验各 50% 时的换算。
 分块检测：照片里只有一部分是 AI 图（比如摆在模特旁边的打印件）时用。
+原生 32×32：仅对 CIFAKE 同类型的缩略图使用「运行 → 原生 32×32 鉴别」。模型分数写入导出的 JSON。
 对 Midjourney、Firefly、SDXL 等较新生成器命中率低；翻拍、截图、重压缩都会变差。参考数值，不是鉴定结论。
 
 【文件】
@@ -904,11 +951,11 @@ class LogWindow(tk.Toplevel):
         self.log("C:\\VISION> batch --style current"); self.protocol("WM_DELETE_WINDOW", self._close)
         q = app.q
         def lg(m): q.put(lambda: self.log(m))
-        def work():
+        def work(_log):
             try: engines.batch(app.eng, src, out, style, do_yolo, do_clip, orig, lg, stop=lambda: self.stop_flag)
             except Exception: lg("出错：\n" + traceback.format_exc())
             finally: q.put(self._done)
-        threading.Thread(target=work, daemon=True).start()
+        app.job("批量处理", work)
 
     def log(self, m):
         if not self.winfo_exists(): return
@@ -929,6 +976,9 @@ def cli(argv):
     ap.add_argument("--style", default=""); ap.add_argument("--no-yolo", action="store_true"); ap.add_argument("--no-clip", action="store_true")
     ap.add_argument("--orig", choices=["fast", "exact"]); ap.add_argument("--regions", choices=["both", "boxes", "grid"], default="both")
     ap.add_argument("--size", type=int, default=256)
+    ap.add_argument("--pedestrian-profile", action="store_true", help="仅将 person 最低置信度提高到 0.81 并显示行人框")
+    ap.add_argument("--cifake32", action="store_true", help="另外对原生 32×32 图片运行 CIFAKE 专用鉴别并写入 JSON")
+    ap.add_argument("--grip-balanced", action="store_true", help="整图 CLIP 结果应用 GRIP 二分类阈值")
     a = ap.parse_args(argv)
     try: sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     except Exception: pass
@@ -939,6 +989,10 @@ def cli(argv):
         try: st = json.load(open(SETTINGS, encoding="utf-8")).get("style", {})
         except Exception: pass
     out = a.out or (Path(a.src) if Path(a.src).is_dir() else Path(a.src).parent) / "工作站输出"
+    if a.pedestrian_profile:
+        st.update(pedestrian_profile=True, show_person=True)
+    if a.grip_balanced:
+        st["grip_balanced"] = True
     logf = open(Path(out).parent / "工作站_命令行日志.txt", "w", encoding="utf-8") if not sys.stdout else None
     def log(m):
         if logf: logf.write(m + "\n"); logf.flush()
@@ -948,7 +1002,10 @@ def cli(argv):
                 try: print(m.encode("ascii", "replace").decode())
                 except Exception: pass
     oo = {"mode": a.orig, "regions": a.regions, "size": a.size, "grid": 3} if a.orig else None
-    engines.batch(engines.Engines(), a.src, out, st, not a.no_yolo, not a.no_clip, oo, log)
+    expected = len(engines.list_inputs(a.src))
+    count = engines.batch(engines.Engines(), a.src, out, st, not a.no_yolo, not a.no_clip, oo, log, cifake32=a.cifake32)
+    if logf: logf.close()
+    return 0 if count and count == expected else 1
 
 
 def main():
@@ -975,4 +1032,4 @@ def main():
 if __name__ == "__main__":
     import multiprocessing
     multiprocessing.freeze_support()     # 原生性分析用 spawn 进程池；打包成 exe 后必须有这一行，否则子进程会重新打开主窗口
-    main()
+    sys.exit(main())

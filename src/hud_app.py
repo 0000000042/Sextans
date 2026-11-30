@@ -28,7 +28,8 @@ class Detector:
     def __init__(self, model_path):
         import onnxruntime as ort
         so = ort.SessionOptions()
-        so.intra_op_num_threads = max(1, (os.cpu_count() or 2) - 1)
+        so.intra_op_num_threads = min(2, os.cpu_count() or 1)
+        so.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self.sess = ort.InferenceSession(str(model_path), so, providers=["CPUExecutionProvider"])
         self.inp = self.sess.get_inputs()[0].name
         shp = self.sess.get_inputs()[0].shape
@@ -37,10 +38,10 @@ class Detector:
 
     def run(self, im, conf=0.25, iou=0.7):
         W, H = im.size; s = self.size
-        r = min(s / W, s / H); nw, nh = int(round(W * r)), int(round(H * r))
+        r = min(s / W, s / H); nw, nh = max(1, round(W * r)), max(1, round(H * r))
         dw, dh = (s - nw) / 2, (s - nh) / 2
         py, px = int(round(dh - 0.1)), int(round(dw - 0.1))       # same rounding as Ultralytics LetterBox
-        arr = resize_linear(np.asarray(im, dtype=np.float32), nw, nh)
+        arr = resize_linear(np.asarray(im), nw, nh)
         canvas = np.full((s, s, 3), 114, dtype=np.float32)
         canvas[py:py + nh, px:px + nw] = arr
         x = canvas.transpose(2, 0, 1)[None] / 255.0
@@ -74,8 +75,8 @@ def resize_linear(a, nw, nh):
     x0 = np.floor(fx).astype(int); y0 = np.floor(fy).astype(int)
     x1 = np.minimum(x0 + 1, W - 1); y1 = np.minimum(y0 + 1, H - 1)
     wx = (fx - x0)[None, :, None]; wy = (fy - y0)[:, None, None]
-    top = a[y0][:, x0] * (1 - wx) + a[y0][:, x1] * wx
-    bot = a[y1][:, x0] * (1 - wx) + a[y1][:, x1] * wx
+    top = a[y0[:, None], x0] * (1 - wx) + a[y0[:, None], x1] * wx
+    bot = a[y1[:, None], x0] * (1 - wx) + a[y1[:, None], x1] * wx
     return np.round(top * (1 - wy) + bot * wy)
 
 def nms(b, s, thr):

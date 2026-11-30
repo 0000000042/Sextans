@@ -12,6 +12,7 @@ CN_FONTS = {"宋体": "simsun.ttc", "黑体": "simhei.ttf", "微软雅黑": "msy
 CN_FALLBACK = ["simsun.ttc", "msmincho.ttc", "simhei.ttf", "msyh.ttc", "mingliub.ttc"]
 MONO_FONTS = ["consolab.ttf", "consola.ttf", "courbd.ttf", "cour.ttf"]
 DOUBT = -1.30
+GRIP_THRESHOLD = -1.1
 
 DEFAULT_STYLE = {
     # 识别框
@@ -22,12 +23,12 @@ DEFAULT_STYLE = {
     "text_color": "#FFFFFF", "en_color": "#FFEBE1",
     "show_cn": True, "show_en": True, "show_pmax": True, "show_dims": False,
     # 识别
-    "conf": 0.25, "show_person": False,
+    "conf": 0.25, "show_person": False, "pedestrian_profile": False,
     # HUD
     "show_hud": True, "scene": "GATE", "hud_alpha": 78, "title": "", "title_size": 64, "master_alpha": 100,
     # AI 鉴别
     "clip_panel": True, "clip_tiles": True, "clip_pos": "bl", "clip_alpha": 82, "tile_alpha": 78,
-    "col_ai": "#E8462E", "col_doubt": "#F0B428", "col_real": "#46C88C", "grid": 0,
+    "col_ai": "#E8462E", "col_doubt": "#F0B428", "col_real": "#46C88C", "grid": 0, "grip_balanced": False,
     # 原生性
     "orig_show": True,
 }
@@ -85,6 +86,18 @@ def verdict(v):
 def p_ai(v):
     import math
     return 1.0 / (1.0 + math.exp(-v))
+
+
+def whole_verdict(v, style):
+    if style.get("grip_balanced"):
+        return ("判为AI生成", "AI") if v > GRIP_THRESHOLD else ("判为实拍", "REAL")
+    return verdict(v)
+
+
+def whole_score_text(v, style):
+    if style.get("grip_balanced"):
+        return f"GRIP // LLR {v:+.2f}  CUT {GRIP_THRESHOLD:+.2f}"
+    return f"LLR {v:+.2f}  P(AI) {p_ai(v)*100:.0f}%"
 
 
 class Ctx:
@@ -191,12 +204,21 @@ def draw_box(d, c, xyxy, cn, en, highlight=False):
         d.text((x, by + (bh - eh) // 2 - 2), en, font=f_mono, fill=hex2rgb(st["en_color"]) + (c.a(100),))
 
 
+def passes_conf(det, st):
+    if det.get("manual"):
+        return True
+    threshold = st["conf"]
+    if st.get("pedestrian_profile") and det["name"] == "person":
+        threshold = max(threshold, 0.81)
+    return det["conf"] >= threshold
+
+
 def visible_dets(data, st):
     out = []
     for dt in data.get("dets", []):
         if not dt.get("visible", True): continue
         if not dt.get("manual"):
-            if dt["conf"] < st["conf"]: continue
+            if not passes_conf(dt, st): continue
             if dt["name"] == "person" and not st["show_person"]: continue
         out.append(dt)
     return out
@@ -295,9 +317,9 @@ def render(base, full_size, k, data, style, highlight=None):
 
     # ---------- AI 鉴别面板 ----------
     if clip and st["clip_panel"]:
-        v = clip["llr"]; cn, kk = verdict(v); col = cols[kk]
+        v = clip["llr"]; cn, kk = whole_verdict(v, st); col = cols[kk]
         fc = _font([CN_FONTS["微软雅黑"], "msyh.ttc", "simhei.ttf"], c.px(30, 16)); fm = _font(MONO_FONTS, c.px(22, 12))
-        t1 = f"CLIP-DET // LLR {v:+.2f}  P(AI) {p_ai(v)*100:.0f}%"
+        t1 = "CLIP-DET // " + whole_score_text(v, st)
         pad = int((12 * c.s + 4) * k); w1 = d.textlength(t1, font=fm); w2 = d.textlength(cn, font=fc)
         pw_, ph_ = pad * 4 + w1 + w2, pad * 2 + fc.size
         pos = st["clip_pos"]

@@ -3,7 +3,7 @@ chcp 65001 >nul
 title Sextans - one-click install
 echo ==================================================
 echo    Sextans  one-click install / update
-echo    No Python, no admin rights needed. Just wait.
+echo    Source checkout: Python 3.12 x64. Offline suite: runtime included.
 echo ==================================================
 echo.
 set "PS1=%~dp0deploy.ps1"
@@ -18,7 +18,8 @@ if not exist "%PS1%" (
   goto end
 )
 :run
-powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" %*
+exit /b %errorlevel%
 :end
 echo.
 pause

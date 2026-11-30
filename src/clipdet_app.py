@@ -35,7 +35,9 @@ class Detector:
     def __init__(self, path, threads=0):
         import onnxruntime as ort
         so = ort.SessionOptions()
-        if threads: so.intra_op_num_threads = threads
+        so.intra_op_num_threads = threads or min(2, os.cpu_count() or 1)
+        so.enable_cpu_mem_arena = False
+        so.add_session_config_entry("session.intra_op.allow_spinning", "0")
         so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
         self.s = ort.InferenceSession(str(path), so, providers=["CPUExecutionProvider"])
 

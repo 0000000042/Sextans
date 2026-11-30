@@ -192,8 +192,8 @@ def get_pool(workers=None):
     """Lazily created process pool (spawn-safe: only call from code guarded by __main__)."""
     global _POOL
     if _POOL is None:
-        import multiprocessing as mp, os
-        n = workers or max(1, min(8, (os.cpu_count() or 2) - 1))
+        import multiprocessing as mp
+        n = workers or 1
         _POOL = mp.get_context("spawn").Pool(n) if n > 1 else False
     return _POOL
 

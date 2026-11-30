@@ -17,6 +17,8 @@ DESKTOP = Path(os.path.expanduser("~")) / "Desktop"
 
 
 def find_yolo():
+    if os.getenv("SEXTANS_YOLO_MODEL"):
+        return Path(os.environ["SEXTANS_YOLO_MODEL"])
     for p in [HOME_DIR / "models", APP_DIR / "models", HOME_DIR]:
         ms = sorted(p.glob("*.onnx")) if p.exists() else []
         ms = [m for m in ms if not m.name.startswith("clipdet")]
@@ -25,6 +27,8 @@ def find_yolo():
 
 
 def find_clip():
+    if os.getenv("SEXTANS_CLIP_MODEL"):
+        return Path(os.environ["SEXTANS_CLIP_MODEL"])
     for d in [HOME_DIR / "模型", HOME_DIR / "models", HOME_DIR.parent / "UrsaMajor" / "模型",
               DESKTOP / "AI图像鉴别器" / "模型", HOME_DIR.parent / "AI图像鉴别器" / "模型"]:
         p = d / "clipdet.onnx"
@@ -41,10 +45,17 @@ def load_labels():
 
 
 def open_image(path):
-    im = Image.open(path)
-    try: im = ImageOps.exif_transpose(im)
-    except Exception: pass
-    return im.convert("RGB")
+    with Image.open(path) as im:
+        return ImageOps.exif_transpose(im).convert("RGB")
+
+
+def classify_thumbnail(image):
+    if image.size != (32, 32):
+        raise ValueError("CIFAKE 模式仅支持原生 32×32 缩略图。一般照片请使用 CLIP。")
+    from thumbnail32 import score
+    logit = score(image)
+    return {"method": "CIFAKE-32 texture MLP", "logit": logit,
+            "verdict": "FAKE" if logit > 0 else "REAL"}
 
 
 class Engines:
@@ -76,8 +87,12 @@ class Engines:
         det = self.get_clip(log)
         v = float(det.llr([im])[0]); tr = []
         if grid:
-            ts = clipdet_app.tiles(im, grid); vs = det.llr([im.crop(b) for b, _ in ts])
-            tr = list(zip(ts, [float(x) for x in vs]))
+            if grid > min(im.size):
+                raise ValueError("图片尺寸小于分块数，请减少分块。")
+            for tile in clipdet_app.tiles(im, grid):
+                box, _ = tile
+                with im.crop(box) as crop:
+                    tr.append((tile, float(det.llr([crop])[0])))
         return {"llr": v, "tiles": tr, "grid": grid}
 
     def originality(self, im, dets, path, o, log=print):
@@ -98,18 +113,24 @@ def export(im, path, data, style, out_dir, model_name="yolo11s.onnx"):
     jp = out_dir / (path.stem + "_工作站.jpg"); res.save(jp, quality=95)
     st = dict(render.DEFAULT_STYLE); st.update(style)
     clip = data.get("clip"); orig = data.get("orig")
-    rec = {"file": path.name, "model": model_name if data.get("pmax") is not None else None,
+    rec = {"file": path.name, "model": data.get("model", model_name) if data.get("pmax") is not None else None,
            "conf_threshold": st["conf"], "person_max_conf": round(data["pmax"], 4) if data.get("pmax") is not None else None,
            "detections": [{"class": d["name"], "conf": round(d["conf"], 4), "xyxy": [round(v, 1) for v in d["xyxy"]],
                            **({"manual": True, "label": d.get("cn", "")} if d.get("manual") else {})}
-                          for d in data.get("dets", []) if d.get("manual") or d["conf"] >= st["conf"]],
+                          for d in data.get("dets", []) if render.passes_conf(d, st)],
            "ai_detect": ({"method": "CLIP ViT-L/14 + linear (Cozzolino et al., CVPR-W 2024)", "llr": round(clip["llr"], 4),
-                          "p_ai": round(render.p_ai(clip["llr"]), 4), "verdict": render.verdict(clip["llr"])[0],
+                          "p_ai": round(render.p_ai(clip["llr"]), 4), "verdict": render.whole_verdict(clip["llr"], st)[0],
                           "tiles": {n: round(v, 4) for (b, n), v in clip.get("tiles", [])}} if clip else None),
            "originality": ({"method": "wavelet hidden Markov tree statistical complexity (Milovanović & Rajković 2013; 2015)",
                             "reference_person_C": orig[1], "regions": [{k: v for k, v in x.items() if k != "_id"} for x in orig[0]]} if orig else None),
            "style": st}
-    json.dump(rec, open(out_dir / (path.stem + "_工作站.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+    if data.get("cifake32"):
+        rec["cifake32"] = data["cifake32"]
+    if clip and st.get("grip_balanced"):
+        rec["ai_detect"].update(profile="grip-balanced", threshold=render.GRIP_THRESHOLD,
+                                original_verdict=render.verdict(clip["llr"])[0])
+    with (out_dir / (path.stem + "_工作站.json")).open("w", encoding="utf-8") as file:
+        json.dump(rec, file, ensure_ascii=False, indent=1)
     return jp
 
 
@@ -119,7 +140,7 @@ def list_inputs(p):
     return sorted(x for x in p.iterdir() if x.suffix.lower() in EXTS and not x.stem.endswith(("_HUD", "_鉴别", "_工作站")))
 
 
-def batch(eng, inp, out_dir, style, do_yolo, do_clip, orig_opts, log, stop=lambda: False):
+def batch(eng, inp, out_dir, style, do_yolo, do_clip, orig_opts, log, stop=lambda: False, cifake32=False):
     files = list_inputs(inp)
     if not files: log("没有找到图片（支持 jpg/png/webp/tif/bmp）"); return 0
     out_dir = Path(out_dir) if out_dir else (Path(inp) if Path(inp).is_dir() else Path(inp).parent) / "工作站输出"
@@ -130,22 +151,27 @@ def batch(eng, inp, out_dir, style, do_yolo, do_clip, orig_opts, log, stop=lambd
         if stop(): log("已停止。"); break
         try:
             im = open_image(f); data = {"dets": []}
-            if do_yolo: data["dets"], data["pmax"] = eng.detect(im, cmap, log)
+            if cifake32: data["cifake32"] = classify_thumbnail(im)
+            if do_yolo:
+                data["dets"], data["pmax"] = eng.detect(im, cmap, log)
+                data["model"] = eng.yolo.model_name
             if do_clip: data["clip"] = eng.classify(im, st["grid"], log)
             if orig_opts and do_yolo:
-                data["orig"] = eng.originality(im, [d for d in data["dets"] if d["conf"] >= st["conf"]], f, orig_opts, log)
+                data["orig"] = eng.originality(im, [d for d in data["dets"] if render.passes_conf(d, st)], f, orig_opts, log)
             export(im, f, data, style, out_dir)
             msg = f"{f.name}"
+            if cifake32: msg += f"  CIFAKE-32 {data['cifake32']['verdict']}"
             if do_yolo: msg += f"  框 {len(render.visible_dets(data, st))}  person {data['pmax']:.2f}"
             if do_clip:
-                v = data["clip"]["llr"]; msg += f"  LLR {v:+.2f} {render.verdict(v)[0]}"
-                rows.append([str(f), round(v, 4), round(render.p_ai(v), 4), render.verdict(v)[0],
+                v = data["clip"]["llr"]; msg += f"  LLR {v:+.2f} {render.whole_verdict(v, st)[0]}"
+                rows.append([str(f), round(v, 4), round(render.p_ai(v), 4), render.whole_verdict(v, st)[0],
                              json.dumps({nm: round(x, 4) for (b, nm), x in data["clip"]["tiles"]}, ensure_ascii=False) if data["clip"]["tiles"] else ""])
             log(msg); n += 1
         except Exception as e:
             log(f"{f.name} 失败：{e}")
     if rows:
         with open(Path(out_dir) / "鉴别结果.csv", "w", newline="", encoding="utf-8-sig") as fh:
-            w = csv.writer(fh); w.writerow(["文件", "LLR", "P(AI)", "判定", "分块LLR"]); w.writerows(rows)
+            heading = "GRIP均衡判定" if st.get("grip_balanced") else "判定"
+            w = csv.writer(fh); w.writerow(["文件", "LLR", "P(AI)", heading, "分块LLR"]); w.writerows(rows)
     log(f"完成 {n}/{len(files)} 张，用时 {time.time()-t0:.0f} 秒。")
     return n

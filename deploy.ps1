@@ -89,6 +89,26 @@ function Shortcut([string]$Title, [string]$Target, [string]$Icon) {
 }
 
 try {
+  $source = Join-Path $PSScriptRoot 'src\main.py'
+  if (Test-Path -LiteralPath $source) {
+    $suite = Join-Path (Split-Path $PSScriptRoot) 'Sextans.bat'
+    if ((Test-Path -LiteralPath $suite) -and (Test-Path -LiteralPath (Join-Path (Split-Path $PSScriptRoot) 'runtime\python.exe'))) {
+      & $suite @args
+      exit $LASTEXITCODE
+    }
+    $Dest = $PSScriptRoot
+    $python = Join-Path $Dest '.venv\Scripts\python.exe'
+    if (-not (Test-Path -LiteralPath $python)) {
+      $bootstrap = if ($env:SEXTANS_PYTHON) { $env:SEXTANS_PYTHON } else { 'python' }
+      & $bootstrap -m venv (Join-Path $Dest '.venv')
+      if ($LASTEXITCODE) { throw 'Install Python 3.12 x64 with Tk, or use the offline suite.' }
+    }
+    & $python -c "import importlib.util as u, sys; sys.exit(not all(u.find_spec(n) for n in ('tkinter','numpy','PIL','onnxruntime','pywt')))"
+    if ($LASTEXITCODE) {
+      & $python -m pip install -r (Join-Path $Dest 'requirements.txt')
+      if ($LASTEXITCODE) { throw 'Could not install CPU dependencies.' }
+    }
+  }
   Say "== $Name 一键部署 / one-click install ==" 'Green'
   Say "安装位置 / Install to: $Dest"
   $drive = (Get-Item $env:USERPROFILE).PSDrive
@@ -97,18 +117,30 @@ try {
   New-Item -ItemType Directory -Force -Path $Dest | Out-Null
   $dl = Join-Path $Dest '_download'
 
-  Fetch "$Base/Sextans-win64.zip" (Join-Path $dl 'Sextans-win64.zip')
-  Unzip (Join-Path $dl 'Sextans-win64.zip') $Dest
-  Fetch "$Base/yolo11s.onnx" (Join-Path $Dest 'models\yolo11s.onnx')
+  if (-not $python) {
+    Fetch "$Base/Sextans-win64.zip" (Join-Path $dl 'Sextans-win64.zip')
+    Unzip (Join-Path $dl 'Sextans-win64.zip') $Dest
+  }
+  if (-not $env:SEXTANS_YOLO_MODEL -and ($args -notcontains '--no-yolo')) {
+    Fetch "$Base/yolo11s.onnx" (Join-Path $Dest 'models\yolo11s.onnx')
+  }
   # AI 鉴别模型（1.2 GB）和 UrsaMajor 共用：已经装过 UrsaMajor 就不再下载
   $files = @('clipdet.onnx', 'clipdet_weights_01.bin', 'clipdet_weights_02.bin', 'clipdet_weights_03.bin', 'clipdet_weights_04.bin', 'clipdet_weights_05.bin', 'clipdet_weights_06.bin', 'clipdet_weights_07.bin', 'clipdet_weights_08.bin', 'clipdet_weights_09.bin', 'clipdet_weights_10.bin', 'clipdet_weights_11.bin', 'clipdet_weights_12.bin', 'clipdet_weights_13.bin', 'clipdet_weights_14.bin', 'clipdet_weights_15.bin', 'clipdet_weights_16.bin', 'clipdet_weights_17.bin', 'clipdet_weights_18.bin', 'clipdet_weights_19.bin', 'clipdet_weights_20.bin', 'clipdet_weights_21.bin', 'clipdet_weights_22.bin', 'clipdet_weights_23.bin', 'clipdet_weights_24.bin', 'clipdet_weights_25.bin')
   $shared = Join-Path $Root 'UrsaMajor\模型'
   $have = $true; foreach ($f in $files) { if (-not (Test-Path -LiteralPath (Join-Path $shared $f))) { $have = $false } }
-  if ($have) { Say '  检测到已安装 UrsaMajor 的模型，直接共用' 'DarkGray' }
-  else {
-    $ub = "https://github.com/$Owner/UrsaMajor/releases/download/$Tag"
-    $i = 0
-    foreach ($f in $files) { $i++; Say "[AI 鉴别模型 $i/$($files.Count)]" 'DarkCyan'; Fetch "$ub/$f" (Join-Path $Dest "模型\$f") }
+  if (-not $env:SEXTANS_CLIP_MODEL -and ($args -notcontains '--no-clip')) {
+    if ($have) {
+      $env:SEXTANS_CLIP_MODEL = Join-Path $shared 'clipdet.onnx'
+      Say '  检测到已安装 UrsaMajor 的模型，直接共用' 'DarkGray'
+    } else {
+      $ub = "https://github.com/$Owner/UrsaMajor/releases/download/$Tag"
+      $i = 0
+      foreach ($f in $files) { $i++; Say "[AI 鉴别模型 $i/$($files.Count)]" 'DarkCyan'; Fetch "$ub/$f" (Join-Path $Dest "模型\$f") }
+    }
+  }
+  if ($python) {
+    & $python $source @args
+    exit $LASTEXITCODE
   }
   $Launch = Join-Path $Dest 'Sextans.exe'
   Shortcut $Name $Launch $Launch
