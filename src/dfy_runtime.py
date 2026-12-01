@@ -24,6 +24,9 @@ RTX 5070 Laptop GPU (8 GB).
   CLIP ViT-L detector at every optimisation level, so a driver bug would otherwise flag every photo as AI.
   A mismatch logs the difference and uses the CPU instead.
 - Any GPU error falls back to the CPU and the work continues.
+- onnxruntime-directml 1.24.4 (the last DirectML release) on the CPU vs the CPU-only onnxruntime 1.32,
+  same L480, 4 threads: CLIP ViT-L 1229 vs 1217 ms, YOLO11s 228 vs 190 ms. The ~40 ms per YOLO image is
+  the price for using a discrete GPU at all; Fornax (CPU only) keeps the CPU-only package.
 
 Overrides (environment): DFY_DEVICE=auto|cpu|gpu, DFY_THREADS=<n>, DFY_WORKERS=<n>.
 """

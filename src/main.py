@@ -15,7 +15,7 @@ import engines, render, xpui
 from xpui import px, XPButton, XPSlider, XPCheck, XPSeg, ColorPick, XPEntry, XPProgress, TaskPane, Tooltip
 
 APP_NAME = "AI 视觉工作站"
-VERSION = "1.1"
+VERSION = "1.2"
 SETTINGS = engines.HOME_DIR / "工作站设置.json"
 WORK_MAX = 1600          # 预览限制只影响显示；识别和导出使用原图
 

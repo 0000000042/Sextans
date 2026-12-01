@@ -175,7 +175,7 @@ def process(inp, out, opts, log, det=None):
     if not thumbnail and det is None:
         mp = find_model()
         if not mp:
-            log("找不到 clipdet.onnx。请将模型放入“模型”目录或设置 URSAMAJOR_MODEL_DIR。")
+            log("找不到 AI 鉴别模型（clipdet.onnx + 25 个 .bin）：请运行一键部署自动下载，或把“模型”文件夹放在程序旁边（或设置 URSAMAJOR_MODEL_DIR）。")
             return 0
         det = Detector(mp, log)
         log(f"推理设备：{det.device}")
@@ -329,7 +329,7 @@ def gui():
             try:
                 if model != "thumbnail" and state["det"] is None:
                     mp = find_model()
-                    if not mp: log("找不到模型：请把“模型”文件夹放在程序旁边。"); return
+                    if not mp: log("找不到 AI 鉴别模型（clipdet.onnx + 25 个 .bin）：请运行一键部署自动下载，或把“模型”文件夹放在程序旁边。"); return
                     log("正在加载模型（约 1.2 GB，第一次需要十几秒）…"); state["det"] = Detector(mp, log)
                     log(f"推理设备：{state['det'].device}")
                 process(src, dst, opts, log, state["det"])

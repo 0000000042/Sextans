@@ -10,7 +10,7 @@
 - 依据论文重构实现，非论文作者代码：Milovanović & Rajković (2013, 2015)；Crouse, Nowak & Baraniuk (1998)。
 
 ## Python 依赖（发布包内）
-- numpy（BSD-3-Clause）、Pillow（MIT-CMU）、onnxruntime（MIT）、PyWavelets（MIT）、Python 运行时（PSF License）。
+- numpy（BSD-3-Clause）、Pillow（MIT-CMU）、onnxruntime-directml（MIT；内含 Microsoft DirectML 运行库 DirectML.dll，按 ONNX Runtime 的条款随包再分发）、PyWavelets（MIT）、Python 运行时（PSF License）。
 - 发布包由 PyInstaller 生成（GPL-2.0 + bootloader 例外，不约束打包产物的授权）。
 
 ## 示例图
@@ -29,7 +29,7 @@
 - 授权：MIT
 
 ## Python 依赖（发布包内）
-- numpy（BSD-3-Clause）、Pillow（MIT-CMU）、onnxruntime（MIT）、Python 运行时（PSF License）；PyInstaller 打包。
+- numpy（BSD-3-Clause）、Pillow（MIT-CMU）、onnxruntime-directml（MIT；内含 Microsoft DirectML 运行库 DirectML.dll，按 ONNX Runtime 的条款随包再分发）、Python 运行时（PSF License）；PyInstaller 打包。
 
 ## 示例图
 - The Metropolitan Museum of Art Open Access（CC0）。

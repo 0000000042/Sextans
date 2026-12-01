@@ -75,7 +75,7 @@ class Engines:
     def get_clip(self, log=print):
         if self.clip is None:
             m = find_clip()
-            if not m: raise RuntimeError("找不到 CLIP 鉴别模型：请把“模型”文件夹（clipdet.onnx + 25 个 .bin）放在程序旁边")
+            if not m: raise RuntimeError("找不到 CLIP 鉴别模型（clipdet.onnx + 25 个 .bin）：请运行一键部署自动下载，或把“模型”文件夹放在程序旁边")
             log("加载 CLIP 鉴别模型（约 1.2 GB，首次十几秒）…"); self.clip = clipdet_app.Detector(m, log)
             log(f"CLIP 推理设备：{self.clip.device}")
         return self.clip

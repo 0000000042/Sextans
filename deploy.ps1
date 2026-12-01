@@ -5,8 +5,8 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
-$Owner = '0000000042'; $Repo = 'Sextans'; $Tag = 'v1.1.0'
-$ArchiveSHA256 = 'bbe0fb9658ac022aaf35acded95efc9383d53522b59bf443f591258b1661c3d5'
+$Owner = '0000000042'; $Repo = 'Sextans'; $Tag = 'v1.2.0'
+$ArchiveSHA256 = '1D412FAC3133E28FFB5877B8C6AF1C21C85CD59405CDE6E53D827DFA5869AA0F'
 $YoloUrl    = "https://github.com/$Owner/$Repo/releases/download/v1.0.0/yolo11s.onnx"
 $YoloSHA256 = '1EF4623CD9860D461ABD7633063256C6D23E8EDE3BC01755650C04E7F30620A5'
 $Name  = 'Sextans AI视觉工作站'
@@ -327,7 +327,8 @@ try {
   if ($free -lt $NeedGB) { throw "磁盘空间不够：需要约 $NeedGB GB，现在只剩 $free GB。" }
   $dl = Join-Path $Dest '_download'
 
-  Import-LegacyModel @((Join-Path $Dest '模型'), (Join-Path $Root 'UrsaMajor\模型'))
+  # 离线安装：“模型”文件夹放在脚本旁边也行
+  Import-LegacyModel @((Join-Path $PSScriptRoot '模型'), (Join-Path $Dest '模型'), (Join-Path $Root 'UrsaMajor\模型'))
   if (($args -notcontains '-Repair') -and (Test-Installed $Dest $ArchiveSHA256 'Sextans.exe')) {
     Say "  $Tag 已安装，跳过下载（加 -Repair 强制重装）" 'DarkGray'
   } else {
