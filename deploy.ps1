@@ -4,7 +4,9 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
-$Owner = '0000000042'; $Repo = 'Sextans'; $Tag = 'v1.0.0'
+$Owner = '0000000042'; $Repo = 'Sextans'; $Tag = 'v1.1.0'
+$ArchiveSHA256 = 'bbe0fb9658ac022aaf35acded95efc9383d53522b59bf443f591258b1661c3d5'
+$ModelTag = 'v1.0.0'
 $Name  = 'Sextans AI视觉工作站'
 $Root  = Join-Path $env:USERPROFILE 'DFY'
 $Dest  = Join-Path $Root $Repo
@@ -35,6 +37,7 @@ function Unzip([string]$Zip, [string]$To) {
     foreach ($e in $z.Entries) {
       $p = Join-Path $To $e.FullName
       if ($e.FullName.EndsWith('/')) { New-Item -ItemType Directory -Force -Path $p | Out-Null; continue }
+      if ($e.FullName -eq 'label_map.json' -and (Test-Path -LiteralPath $p)) { continue }
       $d = Split-Path $p; if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
       [IO.Compression.ZipFileExtensions]::ExtractToFile($e, $p, $true)
     }
@@ -118,22 +121,27 @@ try {
   $dl = Join-Path $Dest '_download'
 
   if (-not $python) {
-    Fetch "$Base/Sextans-win64.zip" (Join-Path $dl 'Sextans-win64.zip')
-    Unzip (Join-Path $dl 'Sextans-win64.zip') $Dest
+    $archive = Join-Path $dl "Sextans-$Tag-win64.zip"
+    Fetch "$Base/Sextans-win64.zip" $archive
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $ArchiveSHA256) {
+      Remove-Item -LiteralPath $archive
+      throw 'Sextans archive checksum mismatch. Run the installer again to download a fresh copy.'
+    }
+    Unzip $archive $Dest
   }
-  if (-not $env:SEXTANS_YOLO_MODEL -and ($args -notcontains '--no-yolo')) {
-    Fetch "$Base/yolo11s.onnx" (Join-Path $Dest 'models\yolo11s.onnx')
+  if ($python -and -not $env:SEXTANS_YOLO_MODEL -and ($args -notcontains '--no-yolo')) {
+    Fetch "https://github.com/$Owner/$Repo/releases/download/$ModelTag/yolo11s.onnx" (Join-Path $Dest 'models\yolo11s.onnx')
   }
   # AI 鉴别模型（1.2 GB）和 UrsaMajor 共用：已经装过 UrsaMajor 就不再下载
   $files = @('clipdet.onnx', 'clipdet_weights_01.bin', 'clipdet_weights_02.bin', 'clipdet_weights_03.bin', 'clipdet_weights_04.bin', 'clipdet_weights_05.bin', 'clipdet_weights_06.bin', 'clipdet_weights_07.bin', 'clipdet_weights_08.bin', 'clipdet_weights_09.bin', 'clipdet_weights_10.bin', 'clipdet_weights_11.bin', 'clipdet_weights_12.bin', 'clipdet_weights_13.bin', 'clipdet_weights_14.bin', 'clipdet_weights_15.bin', 'clipdet_weights_16.bin', 'clipdet_weights_17.bin', 'clipdet_weights_18.bin', 'clipdet_weights_19.bin', 'clipdet_weights_20.bin', 'clipdet_weights_21.bin', 'clipdet_weights_22.bin', 'clipdet_weights_23.bin', 'clipdet_weights_24.bin', 'clipdet_weights_25.bin')
   $shared = Join-Path $Root 'UrsaMajor\模型'
   $have = $true; foreach ($f in $files) { if (-not (Test-Path -LiteralPath (Join-Path $shared $f))) { $have = $false } }
-  if (-not $env:SEXTANS_CLIP_MODEL -and ($args -notcontains '--no-clip')) {
+  if ($python -and -not $env:SEXTANS_CLIP_MODEL -and ($args -notcontains '--no-clip')) {
     if ($have) {
       $env:SEXTANS_CLIP_MODEL = Join-Path $shared 'clipdet.onnx'
       Say '  检测到已安装 UrsaMajor 的模型，直接共用' 'DarkGray'
     } else {
-      $ub = "https://github.com/$Owner/UrsaMajor/releases/download/$Tag"
+      $ub = "https://github.com/$Owner/UrsaMajor/releases/download/$ModelTag"
       $i = 0
       foreach ($f in $files) { $i++; Say "[AI 鉴别模型 $i/$($files.Count)]" 'DarkCyan'; Fetch "$ub/$f" (Join-Path $Dest "模型\$f") }
     }
