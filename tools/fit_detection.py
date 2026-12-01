@@ -6,7 +6,6 @@ import re
 import sys
 from pathlib import Path
 
-import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -47,13 +46,21 @@ def metrics(rows, threshold):
 
 def samples(args, names):
     if args.penn:
-        for path in sorted((args.penn / "PNGImages").glob("*.png")):
+        paths = sorted((args.penn / "PNGImages").glob("*.png"))
+        if not paths:
+            raise ValueError(f"No PNGImages in {args.penn}")
+        for path in paths:
             annotations = (args.penn / "Annotation" / (path.stem + ".txt")).read_text()
             coords = re.findall(r"Bounding box[^\n]*?: \((\d+), (\d+)\) - \((\d+), (\d+)\)", annotations)
+            if not coords:
+                raise ValueError(f"Missing pedestrian boxes for {path.name}")
             labels = [("person", [int(x)-1, int(y)-1, int(r), int(b)]) for x,y,r,b in coords]
             yield "pedestrian", path.name.startswith("PennPed"), path, labels
     if args.coco:
-        for path in sorted((args.coco / "images/train2017").glob("*.jpg")):
+        paths = sorted((args.coco / "images/train2017").glob("*.jpg"))
+        if not paths or not (args.coco / "labels/train2017").is_dir():
+            raise ValueError(f"Missing COCO images or labels in {args.coco}")
+        for path in paths:
             with Image.open(path) as image:
                 w,h = image.size
             label = args.coco / "labels/train2017" / (path.stem + ".txt")

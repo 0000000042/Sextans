@@ -10,6 +10,7 @@ HOME_DIR = Path(sys.executable).resolve().parent if FROZEN else Path(__file__).r
 os.environ.setdefault("DFY_HUD_HOME", str(HOME_DIR))
 
 import hud_app, clipdet_app            # noqa: E402  原版引擎
+import dfy_runtime                     # noqa: E402  设备 / 线程自适应
 import render                          # noqa: E402
 
 EXTS = (".jpg", ".jpeg", ".png", ".webp", ".tif", ".tiff", ".bmp")
@@ -29,7 +30,8 @@ def find_yolo():
 def find_clip():
     if os.getenv("SEXTANS_CLIP_MODEL"):
         return Path(os.environ["SEXTANS_CLIP_MODEL"])
-    for d in [HOME_DIR / "模型", HOME_DIR / "models", HOME_DIR.parent / "UrsaMajor" / "模型",
+    for d in [HOME_DIR / "模型", HOME_DIR / "models", dfy_runtime.shared_model_dir(clipdet_app.CLIP_MODEL_STORE),
+              HOME_DIR.parent / "UrsaMajor" / "模型",
               DESKTOP / "AI图像鉴别器" / "模型", HOME_DIR.parent / "AI图像鉴别器" / "模型"]:
         p = d / "clipdet.onnx"
         if p.exists(): return p
@@ -66,21 +68,25 @@ class Engines:
         if self.yolo is None:
             m = find_yolo()
             if not m: raise RuntimeError("找不到 YOLO 模型：请把 yolo11s.onnx 放进程序旁的 models 文件夹")
-            log(f"加载 YOLO 模型 {m.name} …"); self.yolo = hud_app.Detector(m)
+            log(f"加载 YOLO 模型 {m.name} …"); self.yolo = hud_app.Detector(m, log)
+            log(f"YOLO 推理设备：{self.yolo.device}")
         return self.yolo
 
     def get_clip(self, log=print):
         if self.clip is None:
             m = find_clip()
             if not m: raise RuntimeError("找不到 CLIP 鉴别模型：请把“模型”文件夹（clipdet.onnx + 25 个 .bin）放在程序旁边")
-            log("加载 CLIP 鉴别模型（约 1.2 GB，首次十几秒）…"); self.clip = clipdet_app.Detector(m)
+            log("加载 CLIP 鉴别模型（约 1.2 GB，首次十几秒）…"); self.clip = clipdet_app.Detector(m, log)
+            log(f"CLIP 推理设备：{self.clip.device}")
         return self.clip
 
     # ---- 识别：一次用 0.05 的低阈值跑完，界面里拖动阈值即可实时预览（NMS 结果与按阈值重跑一致）
     def detect(self, im, cmap, log=print):
         det = self.get_yolo(log)
         dets, pmax = det.run(im, conf=0.05)
-        out = [{"id": i, "name": n, "conf": c, "xyxy": b, "cn": cmap.get(n, ""), "visible": True} for i, (n, c, b) in enumerate(dets)]
+        floor = hud_app.pedestrian_threshold(det.model_name)[0]           # 行人精度优先：按模型校准的 person 下限
+        out = [{"id": i, "name": n, "conf": c, "xyxy": b, "cn": cmap.get(n, ""), "visible": True,
+                **({"person_floor": floor} if n == "person" else {})} for i, (n, c, b) in enumerate(dets)]
         return out, pmax
 
     def classify(self, im, grid, log=print):
@@ -89,10 +95,8 @@ class Engines:
         if grid:
             if grid > min(im.size):
                 raise ValueError("图片尺寸小于分块数，请减少分块。")
-            for tile in clipdet_app.tiles(im, grid):
-                box, _ = tile
-                with im.crop(box) as crop:
-                    tr.append((tile, float(det.llr([crop])[0])))
+            grid_tiles = clipdet_app.tiles(im, grid)                          # 显卡上一次算完整个网格
+            tr = list(zip(grid_tiles, (float(x) for x in det.llr([im.crop(b) for b, _ in grid_tiles]))))
         return {"llr": v, "tiles": tr, "grid": grid}
 
     def originality(self, im, dets, path, o, log=print):
@@ -110,7 +114,8 @@ def export(im, path, data, style, out_dir, model_name="yolo11s.onnx"):
     out_dir = Path(out_dir); out_dir.mkdir(parents=True, exist_ok=True)
     path = Path(path)
     res = render.render(im, im.size, 1.0, data, style)
-    jp = out_dir / (path.stem + "_工作站.jpg"); res.save(jp, quality=95)
+    stem = hud_app.output_stem(path)          # a.jpg + a.png in one folder → a_jpg_工作站 / a_png_工作站
+    jp = out_dir / (stem + "_工作站.jpg"); res.save(jp, quality=95)
     st = dict(render.DEFAULT_STYLE); st.update(style)
     clip = data.get("clip"); orig = data.get("orig")
     rec = {"file": path.name, "model": data.get("model", model_name) if data.get("pmax") is not None else None,
@@ -129,7 +134,7 @@ def export(im, path, data, style, out_dir, model_name="yolo11s.onnx"):
     if clip and st.get("grip_balanced"):
         rec["ai_detect"].update(profile="grip-balanced", threshold=render.GRIP_THRESHOLD,
                                 original_verdict=render.verdict(clip["llr"])[0])
-    with (out_dir / (path.stem + "_工作站.json")).open("w", encoding="utf-8") as file:
+    with (out_dir / (stem + "_工作站.json")).open("w", encoding="utf-8") as file:
         json.dump(rec, file, ensure_ascii=False, indent=1)
     return jp
 

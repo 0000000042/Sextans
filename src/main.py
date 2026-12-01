@@ -15,7 +15,7 @@ import engines, render, xpui
 from xpui import px, XPButton, XPSlider, XPCheck, XPSeg, ColorPick, XPEntry, XPProgress, TaskPane, Tooltip
 
 APP_NAME = "AI 视觉工作站"
-VERSION = "1.1 · CPU"
+VERSION = "1.1"
 SETTINGS = engines.HOME_DIR / "工作站设置.json"
 WORK_MAX = 1600          # 预览限制只影响显示；识别和导出使用原图
 
@@ -312,7 +312,7 @@ class App:
         g = P.add_group("识别设置", "◇")
         self._sl(g, "conf", "最低置信度（拖动即时预览）", 0.05, 0.95, 0.01, "{:.2f}")
         self._ck(g, "show_person", "也画出 person 框（默认只画物体＝空镜头模式）")
-        self._ck(g, "pedestrian_profile", "行人精度优先（person 阈值至少 0.81）")
+        self._ck(g, "pedestrian_profile", "行人精度优先（person 用按模型校准的阈值，YOLO11s 为 0.81）")
         self._ck(g, "show_hud", "左上 HUD 条")
         self._lbl(g, "场景名（HUD 左上）")
         e = XPEntry(g, self.style["scene"], command=lambda v: self.set_style("scene", v)); e.pack(fill="x"); self._ctl("scene", e)
@@ -898,7 +898,7 @@ HELP_TEXT = """【这是什么】
 
 【几个关键设置】
 最低置信度：识别时一次性取到 0.05，拖滑块就能即时看到不同阈值下会出现哪些框（与按该阈值重新识别结果一致）。
-行人精度优先：在 Penn-Fudan 标注上拟合的 0.81 下限仅应用于 person。误报减少，漏检增加。
+行人精度优先：person 下限按模型在 Penn-Fudan 标注上拟合（YOLO11s 为 0.81），只作用于 person。误报减少，漏检增加。
 框体尺寸：以框中心等比放大/缩小，只改画法，不改 JSON 里记录的模型原始坐标。
 整体不透明度：同时调所有元素；下面各项可以分别调。
 双击任一滑块：恢复默认值。
@@ -976,7 +976,7 @@ def cli(argv):
     ap.add_argument("--style", default=""); ap.add_argument("--no-yolo", action="store_true"); ap.add_argument("--no-clip", action="store_true")
     ap.add_argument("--orig", choices=["fast", "exact"]); ap.add_argument("--regions", choices=["both", "boxes", "grid"], default="both")
     ap.add_argument("--size", type=int, default=256)
-    ap.add_argument("--pedestrian-profile", action="store_true", help="仅将 person 最低置信度提高到 0.81 并显示行人框")
+    ap.add_argument("--pedestrian-profile", action="store_true", help="person 最低置信度提高到按模型校准的值（YOLO11s 0.81）并显示行人框")
     ap.add_argument("--cifake32", action="store_true", help="另外对原生 32×32 图片运行 CIFAKE 专用鉴别并写入 JSON")
     ap.add_argument("--grip-balanced", action="store_true", help="整图 CLIP 结果应用 GRIP 二分类阈值")
     a = ap.parse_args(argv)

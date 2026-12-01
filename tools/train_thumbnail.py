@@ -40,6 +40,8 @@ def main():
     parser.add_argument("test", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
+    if args.train.resolve() == args.test.resolve():
+        parser.error("Training and evaluation require separate splits.")
     x, y = load(args.train)
     scaler = StandardScaler().fit(x)
     model = MLPClassifier(hidden_layer_sizes=(48,), early_stopping=True, max_iter=160,

@@ -209,7 +209,7 @@ def passes_conf(det, st):
         return True
     threshold = st["conf"]
     if st.get("pedestrian_profile") and det["name"] == "person":
-        threshold = max(threshold, 0.81)
+        threshold = max(threshold, det.get("person_floor", 0.81))     # per-model value set by engines.detect
     return det["conf"] >= threshold
 
 

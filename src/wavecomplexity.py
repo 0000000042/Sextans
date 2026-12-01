@@ -25,6 +25,9 @@ Not specified in the papers (choices made here, marked RECON):
   * normalisation of C to [0,1]: H(S) / (number_of_nodes * log 2)
   * local complexity per scale is the marginal state entropy of that scale under the fitted model
   * EM initialisation, iteration count, periodic boundary extension (needed for an exact dyadic tree)
+Parallelism: the (wavelet, channel) fits run in a spawn process pool sized by dfy_runtime.worker_processes()
+(one per physical core, bounded by free RAM; DFY_WORKERS overrides). Results are identical to the serial run.
+Shared module: canonical copy in Cetus/src; Sextans carries an identical copy (Sextans/tools/sync_shared.py).
 """
 import warnings
 import numpy as np
@@ -193,7 +196,8 @@ def get_pool(workers=None):
     global _POOL
     if _POOL is None:
         import multiprocessing as mp
-        n = workers or 1
+        from dfy_runtime import worker_processes
+        n = workers or worker_processes()
         _POOL = mp.get_context("spawn").Pool(n) if n > 1 else False
     return _POOL
 
